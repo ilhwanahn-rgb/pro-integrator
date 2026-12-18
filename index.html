@@ -1023,7 +1023,7 @@ main.tab-content header h1 span.font-semibold,#tab-main header h1 span {font-siz
 
 
 /* PRO-Bot */
-#pro-bot-window {width:500px;height:680px;border:1px solid #e4e9ed;box-shadow:0 16px 66px #182b3b30,0 2px 6px #1e324611;right:20px}
+#pro-bot-window {width:500px;height:680px;max-height:calc(100dvh - 40px);border:1px solid #e4e9ed;box-shadow:0 16px 66px #182b3b30,0 2px 6px #1e324611;right:20px}
 #pro-bot-window .chat-header {background:var(--seah-gray);justify-content:flex-start;gap:11px;flex:none;padding:15px 17px}
 #bot-title {font-size:17px;line-height:1.35;font-weight:700;letter-spacing:-.02em}
 #pro-bot-window .chat-header p {font-size:11px;color:#e2e9ec}
@@ -2970,6 +2970,20 @@ main.tab-content header h1 span.font-semibold,#tab-main header h1 span {font-siz
             if(week){const sun=(now.getDay()+6)%7;return /금주|이번주/.test(week[0])?span(byDay(-sun),byDay(0)):span(byDay(-sun-7),byDay(-sun-1));}
             const recent=s.match(/최근(\d+)개월/);
             if(recent) return +recent[1]>0 && +recent[1]<=120?span(byMonth(1-Number(recent[1])).from,byDay(0)):{error:'최근 개월 수는 1~120개월로 입력해 주세요.'};
+            // '9월 전월 대비'는 8월과 9월을 비교한다.
+            const prior=s.match(/(?:전월|지난달|어제|전일)(?:대비|보다)/);
+            if(prior){
+                const base=botPeriod(s.replace(prior[0],''),screen,null);
+                if(base?.error)return base;
+                if(base?.compare||base?.latest)return {error:'비교 기준이 되는 날짜 또는 월 하나를 입력해 주세요.'};
+                const monthly=/전월|지난달/.test(prior[0]);
+                const current=base||(monthly?byMonth(0):botDay(byDay(0)));
+                const [yy,mm,dd]=current.from.split('-').map(Number);
+                if(!yy||current.from.slice(0,7)!==current.to.slice(0,7)||(!monthly&&current.from!==current.to))
+                    return {error:'비교 기준이 되는 날짜 또는 월 하나를 입력해 주세요.'};
+                const other=monthly?botMonth(nlqYmd(new Date(yy,mm-2,1)).slice(0,7)):botDay(new Date(yy,mm-1,dd-1));
+                return {...current,compare:other};
+            }
             const dates=[];
             const pat=/(?:19|20)\d{2}[-./년]\d{1,2}(?:월\d{1,2}일|[-./]\d{1,2}일?|월?)|(?:19|20)\d{6}|\d{1,2}월(?:\d{1,2}일)?|(?<![\d-])\d{1,2}[/.]\d{1,2}(?![\d%])|(?:19|20)\d{2}년|그저께|그제|어제|전일|오늘|금일|이번달|금월|당월|이달|지난달|저번달|전월|작년|지난해|올해|금년|연간|(?<!\d)\d{1,2}일(?!평균|간|별)/g;
             for(const hit of s.matchAll(pat)){
@@ -3001,10 +3015,6 @@ main.tab-content header h1 span.font-semibold,#tab-main header h1 span {font-siz
             if(dates.length>2)return {error:'한 번에 두 기간까지 비교할 수 있습니다. 예를 들어 8월과 9월을 지정해 주세요.'};
             if(dates.length){
                 const f=dates[0];
-                if(/(전월|지난달|어제|전일)(대비|보다)/.test(s)){
-                    const current=/어제|전일/.test(s)?botDay(byDay(0)):byMonth(0);
-                    return {...current,compare:f};
-                }
                 if(/까지/.test(s)&&f.from===f.to)return span(f.from.slice(0,7)+'-01',f.to);
                 return f;
             }
@@ -3016,21 +3026,23 @@ main.tab-content header h1 span.font-semibold,#tab-main header h1 span {font-siz
         const botEquip=s=>String(s||'').toUpperCase().replace(/\s/g,'').replace(/^P([CN])D-?/,'P$1D-');
         function nlqParse(q){
             const text=String(q||'').normalize('NFKC').toUpperCase().replace(/[‐‑–—]/g,'-');
-            const s=text.replace(/\s/g,'').replace(/생샨|생상량/g,'생산').replace(/비가동/g,'불가동').replace(/불량율|불량률/g,'부적합률');
+            // 설비 번호를 먼저 분리해 'PCD-4 2근'의 2와 'PCD-0-2 9월'의 9를 붙이지 않는다.
+            const code=/P[CN]D\s*-?\s*W?\d+(?:\s*-\s*\d+)?/g;
+            const equip=botUnique((text.match(code)||[]).map(botEquip));
+            const s=text.replace(code,id=>botEquip(id)+'#').replace(/\s+(?=[12]\s*근)/g,'#').replace(/\s/g,'').replace(/생샨|생상량/g,'생산').replace(/비가동/g,'불가동').replace(/불량율|불량률/g,'부적합률');
             const screen=botScreen();
             const prev=botPrev?.stamp===screen.stamp?botPrev:null;
-            const equip=botUnique((s.match(/P[CN]D-?W?\d+(?:-\d+)?/g)||[]).map(botEquip));
             const teams=botUnique([...text.matchAll(/(?:^|[^A-Z])([A-Z])\s*조/g)].map(x=>x[1]));
             const shifts=botUnique((s.match(/[12]근|주간(?!집계|실적|추이|합계|별)|야간|낮근무|밤근무|낮조|밤조/g)||[]).map(x=>/2근|야간|밤/.test(x)?'2근':'1근'));
             const person=/작업자|근무자|사원|직원|개인별|누가|누구|사람/.test(s);
-            const teamAsk=/작업조|조별|조마다|어[느떤]조|어디조|무슨조|몇조|각조|[한는던은을을인운큰은을]조(가|는|인가|야|순위|$|\?)|조[가은는를]|조[)]|조순위|조중|조비교|조생산|조실적|조랭킹/.test(s.replace(/제조번호/g,'')) || teams.length>1;
+            const teamAsk=/작업조|조별|조마다|어[느떤]조|어디조|무슨조|몇조|각조|[한는던은을인운큰]조(?:가|는|인가|야|순위|$|\?)|조[가는를)]|조순위|조중|조비교|조생산|조실적|조랭킹/.test(s.replace(/제조번호/g,'')) || teams.length>1;
             const compare=/비교|대비|차이|VS|보다/.test(s);
             const askRank=/최대|최소|최고|최저|가장|제일|1위|꼴찌|우수|높|낮|순위|TOP|랭킹|잘하|잘했|많[았은이]|적[었은게]/.test(s);
             const multiShift=/근무별|근별|주야간|교대별|주야별/.test(s)||shifts.length>1;
             const m=[];
             if(/실수율|수율/.test(s))m.push('yield');
-            if(/부적합|불량|검사량|불합격|NG(?:률|율|LOT|건)/.test(s))m.push('insp');
-            if(/불가동|정지시간|정지사유|고장|다운타임|멈[추췄]|비가동/.test(s))m.push('down');
+            if(/부적합|불량|검사량|불합격|NG(?:률|율|LOT|건|$)/.test(s))m.push('insp');
+            if(/불가동|정지|고장|다운타임|설비다운|멈[추췄]|비가동/.test(s))m.push('down');
             if(/포장|PACK/.test(s))m.push('pack');
             if(/생산성|UPH|시간당(생산|실적)|톤\/시/.test(s))m.push('uph');
             if(/OEE|설비효율|가동률|가동율/.test(s)&&!s.includes('불가동률'))m.push('oee');
@@ -3040,19 +3052,19 @@ main.tab-content header h1 span.font-semibold,#tab-main header h1 span {font-siz
             const goal=/달성|계획|목표|진도율|부족|잔여|남았|얼마남|월말예상|월말예측/.test(s);
             if(goal&&!m.length)m.push('prod');
             let group=teams.length<1&&teamAsk||teams.length>1?'team':null;
-            if(!group && /어느달|무슨달|어떤달|몇월|월별|달별|월이|월이가|달이|달은|월간순위/.test(s.replace(/\d+월/g,'')))group='month';
+            if(!group && /어느달|어느월|무슨달|어떤달|몇월|월별|달별|월간순위|[한는던은인큰]달|[한는던은인큰]월/.test(s.replace(/\d+월/g,'')))group='month';
             if(!group && /일자|날짜|어느날|무슨날|어떤날|며칠|언제|일별|날별|하루별|한날|높은날|많은날|최대일|최저일/.test(s.replace(/일자별/g,'일별')))group='day';
             if(!group && (equip.length>1||/설비별|호기별|기계별|장비별|라인별|어느설비|어떤설비|어느호기|몇호기|설비순위|PCD별|PND별/.test(s)||(!equip.length&&/설비|호기|기계|장비/.test(s)&&askRank)))group='equip';
             if(!group&&multiShift)group='shift';
             if(!group&&/부위별|부위/.test(s)&&m.includes('down'))group='part';
             if(!group&&/사유|원인|이유|왜/.test(s)&&m.includes('down'))group='reason';
-            if(!group&&/형상별|형상순위|어느형상|모양별/.test(s))group='shape';
-            if(!group&&/강종별|강종순위|어느강종|재질별/.test(s))group='steel';
-            if(!group&&/아이템별|품목별|제품별/.test(s))group='item';
-            if(!group&&/제강사|메이커/.test(s))group='maker';
+            if(!group&&(/형상별|형상순위|어느형상|모양별/.test(s)||m.includes("yield")&&s.includes("형상")))group='shape';
+            if(!group&&(/강종별|강종순위|어느강종|재질별/.test(s)||m.includes("insp")&&s.includes("강종")))group='steel';
+            if(!group&&(/아이템별|품목별|제품별/.test(s)||m.includes("insp")&&/아이템|품목/.test(s)))group='item';
+            if(!group&&/제강사|메이커|소재별/.test(s))group='maker';
             if(!group&&/열처리별|열처리비율/.test(s))group='heat';
             if(!group&&/제조번호|LOT|로트/.test(s)&&!m.includes('insp'))group='lot';
-            const when=botPeriod(s,screen,group);
+            const when=botPeriod(s.replace(/P[CN]D-?W?\d+(?:-\d+)?#/g,'#'),screen,group);
             if(when?.error)return when;
             const follow=prev && !/화면|새조회|전체기간/.test(s) &&
                 (/^(그럼|그러면|그중|거기서|같은|반대로|그때|그날|그달|해당|그조|그설비)/.test(s) ||
@@ -3064,7 +3076,7 @@ main.tab-content header h1 span.font-semibold,#tab-main header h1 span {font-siz
             if(!m.length)return {error:'어떤 지표를 볼까요? 생산량, 생산성, 포장량, 불가동, 실수율, 부적합률 중에서 알려 주세요.',help:true};
             if(person && !teamAsk&&!teams.length)return {error:'현재 대시보드에는 개인별 작업자 식별값과 투입 시간이 없습니다. 개인 순위를 계산할 수 없습니다.',suggest:'작업조별 생산성 순위'};
             if(/사이클|CYCLETIME|작업주기|매출|비용|단가|원가|인건비|급여|생산금액|매입|휴가|백분위|중앙값|불가동률|점유율|전년동기/.test(s))return {error:'이 질문에 필요한 기준으로는 계산할 수 없습니다. 조회 가능한 지표를 선택해 주세요.',help:true};
-            if(/(?:\d+호기|\d+번기계|[3-9]근)/.test(s.replace(/P[CN]D-?W?\d+(?:-\d+)?호기/g,'')))return {error:'설비는 PCD-4처럼 전체 번호를, 근무는 1근 또는 2근을 적어 주세요.'};
+            if(/(?:\d+호기|\d+번기계|[3-9]근)/.test(s.replace(/P[CN]D-?W?\d+(?:-\d+)?#호기/g,'')))return {error:'설비는 PCD-4처럼 전체 번호를, 근무는 1근 또는 2근을 적어 주세요.'};
             if(/(\d+분기|상반기|하반기|지난분기|최근한달|다음달|내일|모레|그저번|주차|[0-9]주전|[0-9]일전)/.test(s))return {error:'시작일과 종료일을 날짜로 알려 주세요. 예를 들어 9월 1일부터 9월 7일까지로 지정할 수 있습니다.'};
             const steel=(s.match(/탄소강|합금강|쾌삭강|STS강?/)||[])[0]?.replace(/^STS$/,'STS강');
             const shape=(s.match(/원형|정?육각|사각|이형/)||[])[0]?.replace(/^육각$/,'정육각');
@@ -3080,11 +3092,12 @@ main.tab-content header h1 span.font-semibold,#tab-main header h1 span {font-siz
                 teams:teams.length||/전체조|모든조|전체작업조/.test(s)?teams:follow?prev.teams:[],
                 steel:steel||(follow?prev.steel:null),shape:shape||(follow?prev.shape:null),heat:heat||(follow?prev.heat:null)};
             if(follow&&prev.group==='month'&&when&&!group)p.group=null;
-            if(p.group==='month'&&!when)Object.assign(p,botAll());
+            if(p.group==='month'&&!when&&!follow)Object.assign(p,botAll());
             if(p.group==='shift')p.shift=null;
+            if(m.length===1&&m.includes('insp')&&document.querySelector('main.active')?.id==='tab-insp'&&inspEquip!=='ALL'&&!p.equip.length&&!/전체설비|전설비|설비전체/.test(s))p.equip=[inspEquip];
             if(p.group==='team'&&!teams.length)p.teams=[];
             if(p.group==='equip'&&!equip.length)p.equip=[];
-            if(/조별|월별|일별|설비별|근무별/.test(s)&&!m.length)return {error:'지표를 함께 적어 주세요.'};
+            if(/일평균|평균생산량|평균포장량/.test(s)&&p.group)return {error:'순위는 총량 또는 시간당 생산량으로 비교합니다. 일평균 순위는 제공하지 않습니다.',suggest:'조별 생산량'};
             if(compare&&!p.compare&&!p.group&&m.length===1&&!goal)return {error:'비교할 두 기간이나 대상을 함께 알려 주세요.',suggest:'8월과 9월 생산량 비교'};
             if((p.compare||m.length>1)&&p.group)return {error:'비교 표의 기준을 하나만 정해 주세요. 한 지표를 조별로 보거나 두 기간의 합계를 비교할 수 있습니다.',suggest:'조별 생산량'};
             if(askRank&&!p.group&&!goal&&m.every(k=>['prod','pack','uph','down'].includes(k))&&!/얼마나|얼마야/.test(s))return {error:'어떤 기준으로 순위를 비교할까요? 작업조, 일자, 설비 또는 월을 지정해 주세요.',suggest:'설비별 생산량 순위'};
@@ -3142,7 +3155,7 @@ main.tab-content header h1 span.font-semibold,#tab-main header h1 span {font-siz
                     block=true;warnings+=botWarning(demo.map(k=>names[k]).join(' · ')+' 시트가 연결되지 않아 실제 값을 계산할 수 없습니다. 상단 동기화 버튼을 확인해 주세요.');
                 }else warnings+=botWarning('예시 데이터입니다. 실제 실적으로 사용하지 마세요.');
             }
-            if(failed.length)warnings+=botWarning(failed.map(k=>names[k]).join(' · ')+' 갱신 실패 · 이전에 받은 자료를 사용합니다.');
+            if(failed.length)warnings+=botWarning(failed.map(k=>names[k]).join(' · ')+(failed.every(k=>botSources[k]?.updated)?' 갱신 실패 · 이전에 받은 자료를 사용합니다.':' 자료를 갱신하지 못했습니다.'));
             if(stale.length)warnings+=botWarning('마지막 수신 후 30분 이상 지난 자료가 있습니다.');
             if(isSyncing)warnings+=botWarning('동기화 중입니다. 완료한 뒤 다시 확인해 주세요.');
             const info=keys.map(k=>{
@@ -3279,10 +3292,14 @@ main.tab-content header h1 span.font-semibold,#tab-main header h1 span {font-siz
             const top=series[0],best=series.filter(x=>Math.abs(x.v-top.v)<1e-9);
             const winner=best.slice(0,5).map(x=>escHtml(x.key)).join(' · ')+(best.length>5?' 외 '+(best.length-5)+'개':'');
             const adj=p.min?'최저':'최고';
+            // 반올림으로 서로 다른 실적이 동률처럼 보이는 경우에만 정밀도를 높인다.
+            const rounded=series.some((x,i)=>i && Math.abs(series[i-1].v-x.v)>=1e-9 && botFormat(k,x.v)===botFormat(k,series[i-1].v));
+            const display=n=>!rounded?botFormat(k,n):['prod','pack','out'].includes(k)?botNum(n/1000,3)+'톤':k==='uph'?botNum(n,4)+'톤/시간':k==='down'?botFormat(k,n):botNum(n,4)+'%';
+            if(rounded)notes.push('순위는 반올림 전 수치로 계산합니다.');
             let result='';
-            if(series.length===1)result='<b>'+winner+'</b> '+name+' '+botMetric(botFormat(k,top.v))+botNote('기록이 있는 '+label+' 항목이 하나뿐이어서 순위를 비교할 수 없습니다.');
+            if(series.length===1)result='<b>'+winner+'</b> '+name+' '+botMetric(display(top.v))+botNote(p.group==='month'?'실적이 있는 달이 한 달뿐이라 월별 순위를 매길 수 없습니다.':'비교 가능한 항목이 하나뿐입니다.');
             else {
-                result='<b>'+name+' '+(best.length>1?'공동 ':'')+adj+'　'+winner+'</b>　'+botMetric(botFormat(k,top.v));
+                result='<b>'+name+' '+(best.length>1?'공동 ':'')+adj+'　'+winner+'</b>　'+botMetric(display(top.v));
                 if(k==='down'){
                     const total=botSum(rows,'minutes');
                     if(total>0)result+=botNote('전체 '+botFormat(k,total)+' 중 '+(best.length>1?'각각 ':'')+botNum(100*top.v/total)+'%입니다.');
@@ -3298,13 +3315,13 @@ main.tab-content header h1 span.font-semibold,#tab-main header h1 span {font-siz
             while(take<series.length&&take<100&&Math.abs(series[take].v-series[take-1].v)<1e-9)take++;
             result+=botTable([label,name,k==='uph'?'생산량 ÷ 순가동시간':'집계 근거'],series.slice(0,take).map((x,i)=>{
                 if(i&&Math.abs(x.v-series[i-1].v)>1e-9)rank=i+1;
-                return [(series.length>1?rank+'. ':'')+escHtml(x.key),'<b>'+botFormat(k,x.v)+'</b>',x.sub];
+                return [(series.length>1?rank+'. ':'')+escHtml(x.key),'<b>'+display(x.v)+'</b>',x.sub];
             }));
             if(take<series.length)notes.push('총 '+series.length+'개 중 '+take+'개 표시');
             if(k==='down'&&p.group==='equip'&&best.length===1){
                 const reasons=botSplit(groups.get(top.key),r=>r.reason||r.reasonRaw||r.part||'미기재');
                 const most=[...reasons].map(([r,l])=>[r,botSum(l,'minutes')]).sort((a,b)=>b[1]-a[1])[0];
-                if(most)result+=botNote(escHtml(top.key)+'에서 가장 긴 기록 사유는 '+escHtml(most[0])+' ('+botFormat(k,most[1])+')입니다.');
+                if(most&&most[1]>0)result+=botNote(escHtml(top.key)+'의 불가동 사유 중 '+escHtml(most[0])+'에 가장 많은 시간('+botFormat(k,most[1])+')이 걸렸습니다.');
             }
             return result;
         }
@@ -3315,12 +3332,43 @@ main.tab-content header h1 span.font-semibold,#tab-main header h1 span {font-siz
             if(!a)return '검사중량이 없어 부적합률을 계산할 수 없습니다.';
             notes.push(daily?'일일 보고 기준입니다. 이 날 작업한 제조번호의 다른 날 작업분까지 포함합니다.':'다기능 부적합 현황과 같은 기간 내 검사 작업량 기준입니다.');
             let html='다기능 부적합률　'+botMetric(botFormat('insp',a.v))+botNote(a.sub);
-            const bad=[...botSplit(src,r=>r.lotKey||r.lot).values()].map(list=>({lot:list[0].lot,rows:list,...inspAgg(list)})).filter(x=>x.ng>0).sort((a,b)=>b.ng-a.ng);
-            if(!bad.length)return html+botNote('조회한 기록에는 부적합 중량이 없습니다.');
+            const bad=[...botSplit(src,r=>r.lotKey||r.lot).values()].map(list=>({lot:list[0].lot,...inspAgg(list),rows:list})).filter(x=>x.ng>0).sort((a,b)=>b.ng-a.ng);
+            // 해당 월의 전체 실적, 제조번호의 여러 날 작업분, 집중된 조건을 구분해 표시한다.
+            const ym=p.from.slice(0,7);
+            const month=ym===p.to.slice(0,7)?botRows({...p,...botMonth(ym),shift:null,equip:[],teams:[]},'insp'):[];
+            const base=inspAgg(month);
+            if(base.ins>0){
+                const delta=a.v-base.rate;
+                html+=botNote(ym+'월 전체 검사 행의 부적합률 '+botFormat('insp',base.rate)+' · '+(Math.abs(delta)<.005?'차이 0.00%p':botNum(Math.abs(delta),2)+'%p '+(delta>0?'높음':'낮음')));
+            }
+            if(!bad.length){
+                html+=botNote('조회한 기록에는 부적합 중량이 없습니다.');
+                if(daily){
+                    const d=new Date(p.from+'T12:00:00');d.setDate(d.getDate()-14);
+                    const recent=botRows({...p,from:nlqYmd(d)},'insp');
+                    let peak=null;
+                    for(const [day,l] of botSplit(recent,r=>r.date)){
+                        const row=inspAgg(inspFullLotRows(l));
+                        if(row.ng>0&&(!peak||row.rate>peak.rate))peak={day,rate:row.rate};
+                    }
+                    if(peak)html+=botNote('직전 14일 중 같은 조건에서 가장 높았던 날은 '+escHtml(peak.day)+' ('+botFormat('insp',peak.rate)+')입니다.')+botLinks([peak.day,p.shift||'전체 근무',...p.equip,...p.teams.map(x=>x+'조'),'부적합률 왜 높아?'].join(' '));
+                }
+                return html;
+            }
             html+=botTable(['제조번호','부적합 / 검사','검사 기록'],bad.slice(0,8).map(o=>{
                 const tags=botUnique(o.rows.filter(r=>r.ngW>0).map(r=>r.ngName||r.ngFull||r.itemName||'미기재'));
-                return [escHtml(o.lot||'미기재'),botT(o.ng)+' / '+botT(o.ins),escHtml(tags.slice(0,3).join(' · '))];
+                const r=o.rows.find(r=>r.ngW>0),detail=[r.date,r.shift,nlqTeamOf(r)?nlqTeamOf(r)+'조':'',r.pnd,r.pcd].filter(Boolean);
+                const full=inspLotStat(r.lotKey);
+                const weight=botT(o.ng)+' / '+botT(o.ins)+'<br>'+botFormat('insp',o.rate);
+                return [escHtml(o.lot||'미기재')+botNote(escHtml(detail.join(' · '))),weight+(daily||full.ins===o.ins?'':botNote('전체 작업분 '+botFormat('insp',full.rate))),escHtml(tags.slice(0,3).join(' · '))+botNote(escHtml([r.itemName,r.dia?'Ø'+r.dia:'',r.maker].filter(Boolean).join(' · ')))];
             }));
+            const ng=src.filter(r=>r.ngW>0), total=botSum(ng,'ngW');
+            for(const [title,key] of [['품목',r=>r.itemName],['제강사',r=>r.maker],['설비',r=>r.pcd],['작업조',r=>botPart(r,'team','')]]){
+                const heavy=[...botSplit(ng,key)].map(([k,list])=>[k,botSum(list,'ngW')]).find(([k,n])=>k&&k!=='미기재'&&k!=='미매칭'&&n>=total*.6);
+                if(!heavy)continue;
+                const m=inspAgg(month.filter(r=>key(r)===heavy[0]));
+                notes.push(title+' '+escHtml(heavy[0])+'의 부적합 중량 비중 '+botNum(100*heavy[1]/total)+'%'+(m.ins?' · 해당 조건의 '+ym+'월 부적합률 '+botFormat('insp',m.rate):''));
+            }
             notes.push('부적합 제조번호 '+bad.length+'개 중 중량 상위 '+Math.min(8,bad.length)+'개를 표시했습니다. 기록만으로 발생 원인을 확정할 수 없습니다.');
             return html;
         }
@@ -3379,7 +3427,11 @@ main.tab-content header h1 span.font-semibold,#tab-main header h1 span {font-siz
             }else{
                 html=name+'　'+botMetric(botFormat(k,value.v))+botNote(value.sub);
                 if(!p.compare && p.metrics.length===1){
-                    if(k==='down')html+=botBreakdown(k,rows,'reason',5,'기록 사유');
+                    if(k==='down'){
+                        html+=botBreakdown(k,rows,'reason',5,'기록 사유');
+                        if(rows.some(r=>r.part&&r.part!==r.reason))html+=botBreakdown(k,rows,'part',5,'부위');
+                        if(!p.equip.length)html+=botBreakdown(k,rows,'equip',3,'설비');
+                    }
                     if(['prod','pack'].includes(k)&&!p.teams.length)html+=botBreakdown(k,rows,'team',6,'작업조');
                     if(k==='yield'&&rows.some(x=>x.lotNo)){
                         const low=botRank({...p,group:'lot',min:true,limit:5},k,rows,notes);
